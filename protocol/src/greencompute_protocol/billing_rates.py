@@ -23,8 +23,8 @@ from __future__ import annotations
 # values like "rtx4090", "rtx-4090", "RTX 4090", "Rtx_4090" all hit the
 # same entry.
 GPU_RATE_CENTS_PER_HOUR: dict[str, int] = {
-    "rtx4090": 40,  # $0.40/hr/GPU
-    "rtx5090": 70,  # $0.70/hr/GPU
+    "rtx4090": 50,  # $0.50/hr/GPU
+    "rtx5090": 85,  # $0.85/hr/GPU
 }
 
 # Fallback for any GPU model that isn't in the table above (legacy H100/A100
