@@ -4,8 +4,7 @@ A pod's sshd shows its host key on every connection. Host ports are reused
 from one rental to the next, so a client that remembers keys by host and port
 sees "host key changed" when a new pod lands on a port it has used before,
 and the usual workaround is to turn host-key checking off. Publishing each
-pod's keys lets the client check them instead (external API user, request
-#9, Oct 2026).
+pod's keys lets the client check them instead.
 
 The keys come from the machine, so only well-formed public keys get through:
 a known type, base64 that decodes, and a key blob that names that same type.

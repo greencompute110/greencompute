@@ -9,9 +9,6 @@ dependencies = [
   "rich>=13.0,<15.0",
 ]
 
-[project.optional-dependencies]
-workload-templates = ["chutes>=0.5.5"]
-
 [project.scripts]
 greencompute = "greencompute.cli:main"
 

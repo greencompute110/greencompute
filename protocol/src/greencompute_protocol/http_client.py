@@ -4,8 +4,11 @@ Replaces in-process ControlPlaneService imports, allowing agents to talk to a
 remote control-plane over HTTP with signed requests.
 
 Supports two auth modes:
-- **hotkey**: ed25519 signing with the miner's hotkey keypair (production)
-- **hmac**: HMAC-SHA256 with a shared secret (local dev)
+- **hotkey**: sr25519 signing with the miner's hotkey keypair (production;
+  the control plane accepts only these unless its shared-secret mode,
+  GREENCOMPUTE_MINER_HMAC_AUTH, is on)
+- **hmac**: HMAC-SHA256 with a shared secret (local development; off by
+  default on the control plane)
 """
 
 from __future__ import annotations
@@ -44,9 +47,9 @@ class ControlPlaneHTTPClient:
         base_url: Control-plane base URL.
         hotkey: Miner's SS58 hotkey address.
         auth_secret: HMAC shared secret (used when auth_mode="hmac").
-        coldkey_name: Bittensor wallet coldkey name for ed25519 signing.
+        coldkey_name: Bittensor wallet coldkey name for sr25519 signing.
         hotkey_name: Bittensor wallet hotkey name (default: "default").
-        auth_mode: "hotkey" for ed25519 (production) or "hmac" for shared secret (dev).
+        auth_mode: "hotkey" for sr25519 (production) or "hmac" for shared secret (dev).
         timeout: HTTP request timeout in seconds.
     """
 
@@ -70,6 +73,11 @@ class ControlPlaneHTTPClient:
         self.hotkey_seed: str | None = None
         if auth_mode == "hotkey" and coldkey_name:
             self.hotkey_seed = load_hotkey_from_wallet(coldkey_name, hotkey_name)
+        if auth_mode == "hotkey" and not self.hotkey_seed:
+            logger.warning(
+                "auth_mode=hotkey but no wallet coldkey_name given; requests will be "
+                "HMAC-signed and a control plane without shared-secret mode will refuse them"
+            )
 
     def _signed_headers(self, body: bytes) -> dict[str, str]:
         if self.auth_mode == "hotkey" and self.hotkey_seed:

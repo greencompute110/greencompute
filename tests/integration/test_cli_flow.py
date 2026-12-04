@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 from urllib.error import HTTPError
 
-import click
 import pytest
 
 from greencompute import client as client_module
@@ -22,6 +21,9 @@ class _FakeResponse:
         if isinstance(self.payload, str):
             return self.payload.encode()
         return json.dumps(self.payload).encode()
+
+    def __iter__(self):  # type: ignore[no-untyped-def]
+        return iter(self.read().splitlines(keepends=True))
 
     def __enter__(self) -> _FakeResponse:
         return self
@@ -421,8 +423,9 @@ def test_cli_prints_http_errors_cleanly_and_exits_nonzero(
     old_argv = sys.argv
     sys.argv = ["greencompute", "workloads", "get", "wl-1"]
     try:
-        with pytest.raises(click.exceptions.Exit):
+        with pytest.raises(SystemExit) as exc:
             main()
+        assert exc.value.code == 1
     finally:
         sys.argv = old_argv
 
@@ -475,8 +478,9 @@ def test_cli_share_and_invoke_failures_exit_nonzero(
         old_argv = sys.argv
         sys.argv = argv
         try:
-            with pytest.raises(click.exceptions.Exit):
+            with pytest.raises(SystemExit) as exc:
                 main()
+            assert exc.value.code == 1
         finally:
             sys.argv = old_argv
         captured = capsys.readouterr()
@@ -516,8 +520,9 @@ def test_cli_deploy_fee_rejection_exits_nonzero(
         "demo/echo:latest",
     ]
     try:
-        with pytest.raises(click.exceptions.Exit):
+        with pytest.raises(SystemExit) as exc:
             main()
+        assert exc.value.code == 1
     finally:
         sys.argv = old_argv
 

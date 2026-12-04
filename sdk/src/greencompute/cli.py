@@ -931,13 +931,13 @@ def main() -> None:
         status = f"HTTP {exc.status_code}" if exc.status_code is not None else "HTTP error"
         detail = f": {exc.body}" if exc.body else ""
         console.print(f"{status}: {exc}{detail}", style="red")
-        raise typer.Exit(code=1) from exc
+        raise SystemExit(1) from exc
     except GreenComputeTimeoutError as exc:
         console.print(f"Request timed out: {exc}", style="red")
-        raise typer.Exit(code=1) from exc
+        raise SystemExit(1) from exc
     except GreenComputeConnectionError as exc:
         console.print(f"Connection failed: {exc}", style="red")
-        raise typer.Exit(code=1) from exc
+        raise SystemExit(1) from exc
 
 
 if __name__ == "__main__":

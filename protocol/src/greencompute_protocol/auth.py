@@ -1,9 +1,12 @@
 """Request signing and verification for miner ↔ validator communication.
 
 Supports two modes:
-- **hotkey** (production): Miners sign with their ed25519 hotkey private key.
-  Validators verify using the public key from the on-chain metagraph.
-  No shared secret needed — fully decentralized.
+- **hotkey** (production): Miners sign with their hotkey private key
+  (sr25519, the Bittensor hotkey scheme; substrate-interface's default
+  Keypair type). Validators verify using the public key from the on-chain
+  metagraph. No shared secret needed — fully decentralized.
+  Hotkey mode needs `substrate-interface` installed (pip install
+  substrate-interface); it is not a dependency of this package.
 - **hmac** (local dev): Classic HMAC-SHA256 with a shared secret.
   Used when no hotkey keypair is available.
 """
@@ -104,7 +107,7 @@ def verify_payload(
 
 
 # ---------------------------------------------------------------------------
-# Ed25519 hotkey signing (production / Bittensor)
+# sr25519 hotkey signing (production / Bittensor)
 # ---------------------------------------------------------------------------
 
 
@@ -136,7 +139,7 @@ def load_hotkey_from_wallet(coldkey_name: str, hotkey_name: str = "default") -> 
 
 
 def sign_payload_hotkey(hotkey_seed: str, actor_id: str, body: bytes, nonce: str | None = None) -> SignedRequest:
-    """Sign with ed25519 hotkey private key (production mode).
+    """Sign with sr25519 hotkey private key (production mode).
 
     Args:
         hotkey_seed: Seed hex (loaded from Bittensor wallet file).
@@ -165,7 +168,7 @@ def verify_payload_hotkey(
     now: int | None = None,
     window_seconds: int = 60,
 ) -> VerificationResult:
-    """Verify ed25519 signature using the hotkey's public key (production mode).
+    """Verify sr25519 signature using the hotkey's public key (production mode).
 
     No shared secret — the validator only needs the miner's SS58 address
     (hotkey), which it gets from the metagraph.

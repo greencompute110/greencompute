@@ -7,6 +7,16 @@ rates are locked onto each deployment at placement time so that changing
 these constants doesn't retroactively affect active rentals.
 
 Change the values here and redeploy all services to roll out a new price.
+
+GPU_RATE_CENTS_PER_HOUR is also the list price in the validator's capacity
+audit (greencompute-api validator build_capacity_audit). A miner's value is
+its counted GPUs times this price (on-demand GPUs also scaled by its probe
+pass rate and the report's on_demand_factor), and its weight is its share of all miners' value. A model with no
+price here falls back to its contracts' rate, else 0. The prices used each
+epoch are published in the signed report as
+capacity_audit.prices_cents_per_gpu_hour, and greencompute-audit recomputes
+the weights from them. Changing a value here changes the weights between GPU
+models.
 """
 
 from __future__ import annotations
@@ -77,7 +87,7 @@ def rate_for_gpu(gpu_model: str | None) -> int:
 
 # Flat charge per SAVED pod per day while it sits SUSPENDED with the user's
 # work preserved (the opt-in "save my pod" choice). A single flat rate per pod
-# per day — NOT per-GB — is what sales agreed. Billed as a negative-balance
+# per day, not per-GB. Billed as a negative-balance
 # debt (debit with allow_negative) so a later top-up settles it automatically
 # via ordinary balance arithmetic. Capped by `pod_saved_retention_days` so the
 # worst-case debt is bounded (30 days → $30).
@@ -100,38 +110,21 @@ def storage_mcents_per_minute(cents_per_day: int = STORAGE_CENTS_PER_DAY) -> int
 # ---------------------------------------------------------------------------
 
 # DEFAULT rate, applied to any model without an explicit entry below. Sized for
-# 7B-class models that run on ONE GPU: a 5090 costs $0.70/hr and serves >1k
-# tok/s, so $0.60/1M output is roughly a 3x margin. Values are in cents per
+# 7B-class models that run on one GPU. Values are in cents per
 # 1,000,000 tokens — so 20 = $0.20.
 INFERENCE_INPUT_CENTS_PER_MTOK: int = 20   # $0.20 / 1M input tokens
 INFERENCE_OUTPUT_CENTS_PER_MTOK: int = 60  # $0.60 / 1M output tokens
 
 # PER-MODEL overrides: model_id -> (input_cents_per_mtok, output_cents_per_mtok).
 #
-# The default above is a per-GPU-economics number and does NOT survive contact
-# with a model that pins a whole cluster. Kimi K3 spans 72 GPUs (9 nodes x 8
-# RTX 5090) for ONE replica, so leaving it on the default billed $0.60/1M
-# output against a measured cost of ~$162/1M.
-#
-# K3 is priced DELIBERATELY BELOW the market. Reference price across all ~11
-# commercial K3 endpoints is $3.00/$15.00 (Moonshot's own list price, copied
-# verbatim); the cheapest single endpoint is Morph at $2.90/$14.00. We sit
-# ~33% under the reference at $2.00/$10.00, which makes GreenCompute the
-# cheapest K3 anywhere and reflects the hardware story: 72x RTX 5090 at
-# $0.70/GPU-hr vs an 8xB300 node at $65+/hr, on 100% renewable power.
-#
-# Known and accepted: at the measured 86 tok/s aggregate ceiling every K3 token
-# is served below cost either way (~$162/1M at the $50.40/hr opportunity cost of
-# the 72 cards), so the discount changes the economics by only ~3% — the
-# throughput is the cost driver, not the price. This is a positioning decision,
-# not a margin one. Revisit if aggregate throughput ever clears ~930 tok/s,
-# which is break-even at the $15 reference.
-# See project_k3_pricing_economics for the full derivation.
+# The default above is sized for models that fit on one GPU. A model whose
+# single replica spans several multi-GPU nodes needs its own entry here, or it
+# would bill at the single-GPU default.
 MODEL_RATE_CENTS_PER_MTOK: dict[str, tuple[int, int]] = {
-    "kimi-k3": (200, 1000),
-    # K3 CODER (REAP-320) on 48x RTX 5090. Pruned to ~1.03T params so it is
-    # cheaper to serve than full K3, but still pins a whole 6-node cluster.
-    "k3-coder": (100, 500),  # $1.00 in / $5.00 out  # $2.00 / 1M in, $10.00 / 1M out
+    "kimi-k3": (200, 1000),  # $2.00 / 1M in, $10.00 / 1M out
+    # K3 CODER (REAP-320): pruned, so cheaper to serve than full K3, but one
+    # replica still spans several multi-GPU nodes.
+    "k3-coder": (100, 500),  # $1.00 / 1M in, $5.00 / 1M out
 }
 
 # Minimum charge per completion, in cents. Prevents abuse of sub-cent tiny

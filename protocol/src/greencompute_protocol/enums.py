@@ -8,6 +8,10 @@ class WorkloadKind(StrEnum):
 
 
 class SecurityTier(StrEnum):
+    """A label. The node agent reports the value of its GREENCOMPUTE_SECURITY_TIER
+    setting ("standard" by default). The validator does not verify it, and it
+    does not change weights."""
+
     STANDARD = "standard"
     CPU_TEE = "cpu_tee"
     CPU_GPU_ATTESTED = "cpu_gpu_attested"

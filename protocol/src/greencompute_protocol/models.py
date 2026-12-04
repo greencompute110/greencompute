@@ -104,10 +104,8 @@ class UserRecord(BaseModel):
 
 
 class WorkloadRequirements(BaseModel):
-    # le raised 8→16 to match NodeCapability: a single node can pack >8 GPUs
-    # (the internal 10x A4000 box), and a pod/workload may legitimately want all
-    # of them. gpu_count=10 previously failed validation here → the gateway
-    # re-raised it uncaught as a 500. The public catalog caps (ModelCatalogEntry
+    # Up to 16: a single node can have more than 8 GPUs, and a pod/workload may
+    # want all of them. The public catalog caps (ModelCatalogEntry
     # / CatalogSubmission) intentionally stay at 8.
     gpu_count: int = Field(default=1, ge=1, le=16)
     min_vram_gb_per_gpu: int = Field(default=16, ge=1)
@@ -225,9 +223,9 @@ class WorkloadSpec(WorkloadCreateRequest):
     created_at: datetime = Field(default_factory=utcnow)
 
 
-#: A deployment's name: what pools, dashboards and the job itself call it.
+#: A deployment's name: what dashboards and the job itself call it.
 #: Letters, digits, "." "_" "-", starting with a letter or digit, so it can be
-#: used as-is as a mining pool's worker name or a hostname-like label.
+#: used as-is as a worker name or a hostname-like label.
 DEPLOYMENT_NAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$"
 
 
@@ -325,21 +323,33 @@ class DeploymentRecord(BaseModel):
 
 
 class NodeCapability(BaseModel):
+    """One machine's inventory as its node agent reports it
+    (POST /miner/v1/capacity, signed with the hotkey it reports under).
+
+    gpu_model and gpu_count come from the agent's configuration
+    (GREENCOMPUTE_GPU_MODEL / GREENCOMPUTE_GPU_COUNT); they are not read from
+    the hardware. available_gpus also leaves out GPUs that nvidia-smi shows
+    in use outside the agent's own leases (best effort). The validator's
+    capacity audit uses these reports as the on-demand evidence for a
+    miner's commitment, and the weights count on-demand GPUs only on
+    machines that are reporting, scaled by the miner's inference-probe pass
+    rate. The validator does not measure the count; the probes are its test
+    from outside (see ProbeChallenge for what they cover).
+    """
+
     hotkey: str
     node_id: str
     server_id: str | None = None
     hostname: str | None = None
-    # This node's own agent API (stats, logs, run-a-command): several boxes
-    # share one hotkey, and the miner record holds just one address, so the
-    # gateway reached the wrong box for half the rentals. A value that isn't
-    # an http(s) URL is dropped, never a reason to refuse the update.
+    # This node's own agent API (stats, logs, run-a-command). Several nodes
+    # can share one hotkey while the miner record holds one address, so each
+    # node reports its own. A value that isn't an http(s) URL is dropped,
+    # never a reason to refuse the update.
     api_base_url: str | None = None
     observed_at: datetime | None = None
     gpu_model: str
-    # le raised 8→16: a single physical node can pack more than 8 GPUs (the
-    # internal 10x A4000 test box tripped the old cap, so its capacity update
-    # failed validation and it never registered). Per-deployment / per-catalog
-    # GPU caps elsewhere intentionally stay at 8.
+    # Up to 16: a single physical node can have more than 8 GPUs.
+    # Per-deployment / per-catalog GPU caps elsewhere intentionally stay at 8.
     gpu_count: int = Field(ge=1, le=16)
     available_gpus: int = Field(ge=0, le=16)
     vram_gb_per_gpu: int = Field(ge=1)
@@ -476,6 +486,15 @@ class DeploymentStatusUpdate(BaseModel):
 
 
 class ProbeChallenge(BaseModel):
+    """A test the validator files against one miner. For kind
+    "inference_verification" it goes through the public /v1/chat/completions
+    gateway to a model the miner serves, and the payload holds a fresh random
+    nonce (secrets.token_hex(8)) the reply must contain, so a cached or canned
+    answer fails. The gateway routes it to one of that model's replicas, so
+    when several miners serve the model the probe tests the pool, not one
+    miner's machine. Challenges and their results are published in each
+    epoch's signed audit report (`probes`)."""
+
     challenge_id: str = Field(default_factory=lambda: str(uuid4()))
     hotkey: str
     node_id: str
@@ -494,15 +513,21 @@ class ProbeResult(BaseModel):
     benchmark_signature: str | None = None
     proxy_suspected: bool = False
     readiness_failures: int = Field(default=0, ge=0)
-    # A.5 probe hardening: prompt/response digests so auditors can verify
-    # the miner actually served a nonce-bearing prompt instead of a cached
-    # canned response. Nullable for back-compat with old probe results.
+    # sha256 of the prompt sent and the reply received, published in the
+    # report so the test can be checked. Nullable for older probe results.
     prompt_sha256: str | None = None
     response_sha256: str | None = None
     observed_at: datetime = Field(default_factory=utcnow)
 
 
 class ScoreCard(BaseModel):
+    """The validator's per-miner probe score (greencompute-api
+    validator/domain/scoring.py ScoreEngine). Published in each epoch report
+    (`scorecards`) and replayed by greencompute-audit (audit/replay.py). Each
+    report says which weights were set: capacity_audit.incentive.in_use is
+    true when they follow the capacity audit; otherwise they follow these
+    scores."""
+
     hotkey: str
     capacity_weight: float = Field(ge=0.0)
     reliability_score: float = Field(ge=0.0)
@@ -806,6 +831,9 @@ class VolumeRecord(BaseModel):
 
 
 class CollateralRecord(BaseModel):
+    """Reserved. The subnet takes no collateral and slashes nothing today; the
+    node agent only keeps this record in its local state."""
+
     hotkey: str
     amount_tao: float = Field(default=0.0, ge=0.0)
     locked: bool = False
@@ -892,9 +920,11 @@ class ChatCompletionRequest(BaseModel):
 class ChatCompletionUsage(BaseModel):
     """OpenAI-style token usage breakdown returned by the miner.
 
-    prompt_tokens + completion_tokens = total_tokens. The gateway multiplies
-    prompt_tokens by INFERENCE_INPUT_CENTS_PER_MTOK and completion_tokens by
-    INFERENCE_OUTPUT_CENTS_PER_MTOK to compute the per-request charge.
+    prompt_tokens + completion_tokens = total_tokens. The gateway charges
+    inference_cost_cents(prompt_tokens, completion_tokens, model) from
+    billing_rates.py: the model's rate from MODEL_RATE_CENTS_PER_MTOK where
+    listed, else the INFERENCE_*_CENTS_PER_MTOK default, with a minimum of
+    INFERENCE_MIN_CHARGE_CENTS.
     """
 
     prompt_tokens: int = 0
@@ -1070,7 +1100,15 @@ class MetagraphEntry(BaseModel):
 
 
 class MinerWhitelistEntry(BaseModel):
-    """Approved miner — only whitelisted hotkeys receive incentive."""
+    """A miner hotkey the validator accepts, kept by the subnet operator (not
+    on chain). The hotkeys, and whether the whitelist is on, are public at
+    GET /validator/v1/whitelisted-miners; labels and notes are not. When the
+    whitelist is on it
+    gates the scorecards, and in the capacity audit a machine counted under
+    the hotkey it reports under (rather than through a provider's miner
+    hotkey) counts only if that hotkey is listed (greencompute-api
+    validator/infrastructure/capacity_evidence.py). Each epoch's report shows
+    per miner which hotkeys' machines were counted (`reports_as`)."""
 
     hotkey: str
     label: str = ""
@@ -1208,13 +1246,14 @@ class BareMetalInquiryRecord(BaseModel):
 
 
 class GpuCapacityOverride(BaseModel):
-    """Admin-controlled override for the public capacity surface.
+    """Admin-only display figure for one GPU class (e.g. ``rtx4090``).
 
-    When sales contracts capacity ahead of the miners being live, we want
-    the public /capacity page (and internal /rental) to advertise the
-    *cluster size*, not the currently-measured count. One row per
-    `gpu_model` (e.g. ``rtx4090``); admin can clear/zero the row to fall
-    back to the measured count.
+    It replaces the measured counts in the admin view of
+    /platform/v1/gpu-pool only. It never changes the public `availability`,
+    and the validator's capacity audit and weights do not read it: they use
+    the machines' own reports and the contracts on file (greencompute-api
+    services/validator/.../infrastructure/capacity_evidence.py). Clear or
+    zero the row to fall back to the measured count.
     """
 
     gpu_model: str = Field(min_length=1, max_length=64)
@@ -1238,7 +1277,9 @@ class ProviderServerCreateRequest(BaseModel):
     the one provisioning run and is NEVER persisted — it lives in memory for
     the duration of the job and is discarded. `hotkey` must already be
     whitelisted; the node is provisioned in HMAC auth mode (no Bittensor
-    wallet on the box).
+    wallet on the box), which the control plane accepts only when its
+    shared-secret mode (GREENCOMPUTE_MINER_HMAC_AUTH) is on; it is off by
+    default.
     """
 
     # Bittensor identity this server mines under (must be whitelisted).
@@ -1488,7 +1529,7 @@ class StripeSession(BaseModel):
     user_id: str
     stripe_session_id: str = ""
     # Stripe PaymentIntent id ("pi_..."); join key for refund/dispute webhooks
-    # back to this top-up. NULL until the checkout completes. (BILL-M1 Part B)
+    # back to this top-up. NULL until the checkout completes.
     payment_intent_id: str | None = None
     amount_usd: float = 0.0
     amount_cents: int = 0
@@ -1512,11 +1553,18 @@ class ChainWeightCommit(BaseModel):
 class AuditReport(BaseModel):
     """Per-epoch audit report for independent verifiers (greencompute-audit).
 
-    The canonical on-wire shape is `report_json` with sorted keys + no
-    whitespace; `report_sha256` is the hash of that canonical bytes.
-    `signature` is the validator's ed25519 signature over the same bytes.
-    `chain_commitment_tx` is the tx hash of the Commitments.set_commitment
-    extrinsic that anchored `report_sha256` on-chain for this epoch."""
+    Canonical bytes: json.dumps(report_json, sort_keys=True,
+    separators=(",", ":"), ensure_ascii=False).encode("utf-8");
+    `report_sha256` is the sha256 of those bytes and `signature` the
+    validator hotkey's sr25519 signature over them. The hotkey is published at
+    GET https://validator.green-compute.com/validator/v1/audit/hotkey.pub
+    (5CCf21ieTFDMkVMs9BHe2Tb6ysVDGVHqbgKjU21CURLPq32d; the auditor can pin it
+    with VALIDATOR_HOTKEY). The first field of that hotkey's
+    Commitments.CommitmentOf entry on netuid 110 is `report_sha256`; later
+    fields may hold the `gca1;` capacity summary. `chain_commitment_tx` is the
+    tx hash of that set_commitment. Reports: GET
+    /validator/v1/audit/reports[/{epoch_id}]. greencompute-audit
+    (`python -m audit --once`) checks all of this and recomputes the weights."""
 
     epoch_id: str = Field(min_length=1, max_length=64)
     netuid: int = Field(ge=0)

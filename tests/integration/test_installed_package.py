@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def test_sdk_cli_runs_from_staged_site_packages(tmp_path: Path) -> None:
-    repo_root = Path("/workspace/unicorn/greencompute-ai/greencompute")
+    repo_root = Path(__file__).resolve().parents[2]
     sdk_src = repo_root / "sdk/src/greencompute"
     protocol_src = repo_root / "protocol/src/greencompute_protocol"
     staged_site_packages = tmp_path / "site-packages"

@@ -141,7 +141,7 @@ class GreenComputeClient:
                 ) from exc
             except URLError as exc:
                 last_exc = exc
-                if isinstance(exc.reason, (TimeoutError, OSError, socket.timeout)):
+                if isinstance(exc.reason, (TimeoutError, socket.timeout)):
                     if attempt < self.max_retries:
                         time.sleep(0.5 * (2**attempt))
                         continue
@@ -572,4 +572,7 @@ class GreenComputeClient:
         return self.list_workloads()
 
     def register_miner(self, payload: dict) -> dict:
+        """POST /agent/v1/register on a node agent. This route is served by the
+        miner's own node agent (greencompute-node), not the gateway, so base_url
+        must be that agent's URL."""
         return self._post("/agent/v1/register", payload)  # type: ignore[return-value]
